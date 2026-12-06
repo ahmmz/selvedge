@@ -157,7 +157,17 @@ make restart
 ```
 
 `make enable NAME` activates matching service, override, and Traefik files.
-Dependencies come from `Selvedge-Depends-On` metadata in each override.
+Dependencies come from the `x-selvedge` block at the top of each override:
+
+```yaml
+x-selvedge:
+  depends_on: [crowdsec, monitoring]
+  auto_enable: true
+```
+
+`auto_enable` is optional and defaults to `false`. `./scripts/compose.sh validate`
+(which CI runs) rejects unknown keys, wrong types, old comment headers, and
+metadata on service files.
 
 ### Services
 

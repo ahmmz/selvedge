@@ -1,6 +1,5 @@
 # ==============================================================================
 # Host Metrics (Prometheus node-exporter)
-# Selvedge-Depends-On: monitoring
 # Official Documentation: https://github.com/prometheus/node_exporter
 # ==============================================================================
 # Enable with:  make enable node-exporter
@@ -27,6 +26,9 @@
 # - Metrics describe the host, not the containers. Container-level statistics
 #   need cAdvisor, which this override does not install.
 # ==============================================================================
+
+x-selvedge:
+  depends_on: [monitoring]
 
 x-defaults: &defaults
   restart: ${RESTART_POLICY:-unless-stopped}

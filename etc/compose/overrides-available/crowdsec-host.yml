@@ -1,9 +1,11 @@
 # ==============================================================================
 # CrowdSec Host SSH & System Firewall Protection
-# Selvedge-Depends-On: crowdsec
 # Enable with:  make enable crowdsec-host
 # Disable with: make disable crowdsec-host
 # ==============================================================================
+
+x-selvedge:
+  depends_on: [crowdsec]
 
 services:
   crowdsec:

@@ -1,6 +1,5 @@
 # ==============================================================================
 # CrowdSec Threat Intelligence Dashboard (VictoriaMetrics)
-# Selvedge-Depends-On: crowdsec monitoring
 # Dashboard: https://grafana.com/grafana/dashboards/21689
 # ==============================================================================
 # Enable with:  make enable crowdsec-cti
@@ -37,6 +36,9 @@
 #   datasource for Traefik and engine metrics.
 # - Data survives a restart in ./data/victoria-metrics.
 # ==============================================================================
+
+x-selvedge:
+  depends_on: [crowdsec, monitoring]
 
 x-defaults: &defaults
   restart: ${RESTART_POLICY:-unless-stopped}

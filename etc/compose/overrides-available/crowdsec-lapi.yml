@@ -1,9 +1,11 @@
 # ==============================================================================
 # CrowdSec LAPI Exposure over HTTPS (For Cloudflare Workers / Remote Bouncers)
-# Selvedge-Depends-On: crowdsec
 # Enable with:  make enable crowdsec-lapi
 # Disable with: make disable crowdsec-lapi
 # ==============================================================================
+
+x-selvedge:
+  depends_on: [crowdsec]
 
 services:
   crowdsec:
