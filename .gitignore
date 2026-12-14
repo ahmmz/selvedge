@@ -1,3 +1,6 @@
+### macOS specific
+.DS_Store
+
 ### Linux / Unix Server ###
 *~
 .fuse_hidden*
