@@ -37,6 +37,7 @@ class BackupTests(unittest.TestCase):
         ignored = [
             ".env", "docker-compose.override.yml",
             "etc/traefik/enabled/crowdsec.yml", "etc/mkcert/rootCA/key.pem",
+            "etc/ca/mkcert/rootCA-key.pem", "etc/ca/public/rootCA.pem",
             "etc/certificates/private.pem", "etc/letsencrypt/acme.json",
             "etc/config/crowdsec/scenarios/custom.yaml",
             "etc/config/crowdsec/whitelists/custom.yaml",

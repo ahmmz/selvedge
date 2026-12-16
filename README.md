@@ -145,6 +145,17 @@ another explicit access policy on every private route. If a proxy or VPN is in
 front of Selvedge, configure `TRUSTED_IPS` so Traefik evaluates the correct
 client address.
 
+### Traefik Alias headers
+
+Go treats `X-Auth-User` and `X_Auth_User` as two headers. PHP, CGI, and WSGI
+backends fold both into one variable. A client that sends the second form can
+therefore overwrite a header that Traefik or Authelia sets. An application that
+trusts that header then reads the forged value.
+
+Both entrypoints run `aliasHeadersStrategy=delete`, so Traefik removes an alias
+header before it reaches an application. Set `TRAEFIK_ALIAS_HEADERS` to `reject`
+to answer such a request with 400, or to `keep` to forward it unchanged.
+
 ## Components
 
 Enable or disable a component by name:
@@ -363,9 +374,15 @@ sudo systemctl enable --now selvedge
 ```
 
 Two more templates live under `etc/templates/`. Copy `traefik.logrotate` to
-`/etc/logrotate.d/` to rotate the access log daily and keep seven days. Paste
-`zshrc_function.sh` into your shell profile to run `make` targets as
-`selvedge <target>` from any directory.
+`/etc/logrotate.d/` to rotate the access log daily and keep seven days.
+
+Source `selvedge.sh` from your profile to run any target as
+`selvedge <target>` from any directory. It works in bash and zsh, and completes
+target names with the Tab key:
+
+```bash
+echo 'source /opt/selvedge/etc/templates/selvedge.sh' >> ~/.bashrc
+```
 
 ## License
 

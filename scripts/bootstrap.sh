@@ -20,6 +20,10 @@ if [ ! -d "${PROJECT_ROOT}/etc/traefik/enabled" ]; then
     mkdir -p "${PROJECT_ROOT}/etc/traefik/enabled"
 fi
 
+if [ ! -d "${PROJECT_ROOT}/etc/ca/public" ]; then
+    mkdir -p "${PROJECT_ROOT}/etc/ca/public"
+fi
+
 if [ ! -f "${PROJECT_ROOT}/etc/traefik/enabled/default.yml" ] && [ -f "${PROJECT_ROOT}/etc/traefik/available/default.yml" ]; then
     echo "[+] Initializing default Traefik dynamic configuration..."
     cp "${PROJECT_ROOT}/etc/traefik/available/default.yml" "${PROJECT_ROOT}/etc/traefik/enabled/default.yml"

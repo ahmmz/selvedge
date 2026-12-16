@@ -23,6 +23,7 @@ services:
       - /etc/localtime:/etc/localtime:ro
       - ./etc/traefik/enabled:/etc/traefik:ro
       - ./etc/mkcert:/etc/mkcert:ro
+      - ./etc/ca/public:/etc/ca:ro
       - ./etc/letsencrypt:/etc/letsencrypt:rw
       - ./data/log/traefik:/var/log/traefik:rw
       - /usr/share/zoneinfo:/usr/share/zoneinfo:ro

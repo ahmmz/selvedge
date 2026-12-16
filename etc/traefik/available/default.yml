@@ -2,6 +2,17 @@
 # See https://doc.traefik.io/traefik/getting-started/configuration-overview/#the-dynamic-configuration
 
 http:
+  routers:
+    # Internal-only read API for Selvedge services.
+    # Entrypoint `traefik` (:8080) is not published to the host and is restricted to RFC1918.
+    traefik-internal-api:
+      entryPoints:
+        - traefik
+      rule: "PathPrefix(`/api/`)"
+      middlewares:
+        - rfc1918@file
+      service: api@internal
+
   middlewares:
     # Recommended default middleware for most of the services
     # Use with traefik.http.routers.myRouter.middlewares: "default@file"
@@ -15,15 +26,14 @@ http:
           # - error-pages
           # - gzip
           - security-headers
-    # Add automatically some security headers
-    # Use with traefik.http.routers.myRouter.middlewares: "default-security-headers@file"
+    # Add automatically some security headers (single-host HSTS, safe for internal/staging domains)
+    # Use with traefik.http.routers.myRouter.middlewares: "security-headers@file"
     security-headers:
       headers:
         customResponseHeaders: # field names are case-insensitive
           # X-Robots-Tag: "all,noarchive,nosnippet,notranslate,noimageindex"
           Server: "" # prevent version disclosure
           X-Powered-By: "" # prevent version disclosure
-          X-Forwarded-Proto: "https"
           # Permissions-Policy: "accelerometer=(), autoplay=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(), gamepad=(), geolocation=(), gyroscope=(), hid=(), identity-credentials-get=(), idle-detection=(), local-fonts=(), magnetometer=(), microphone=(), midi=(), otp-credentials=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), storage-access=(), usb=(), web-share=(), window-management=(), xr-spatial-tracking=()"
           # Cross-Origin-Embedder-Policy: "unsafe-none"
           # Cross-Origin-Opener-Policy: "same-origin"
@@ -37,14 +47,32 @@ http:
         customFrameOptionsValue: "SAMEORIGIN"             # X-Frame-Options
         browserXssFilter: true                            # X-XSS-Protection=1; mode=block
         contentTypeNosniff: true                          # X-Content-Type-Options=nosniff
-        forceSTSHeader: true                              # Add the Strict-Transport-Security header even when the connection is HTTP
-        frameDeny: true                                   # X-Frame-Options=deny
         referrerPolicy: "strict-origin-when-cross-origin" # Referrer-Policy
-        stsIncludeSubdomains: true                        # Add includeSubdomains to the Strict-Transport-Security header
-        stsPreload: true                                  # Add preload flag appended to the Strict-Transport-Security header
-        stsSeconds: 63072000                              # Set the max-age of the Strict-Transport-Security header (63072000 = 2 years)
+        stsSeconds: 31536000                              # Strict-Transport-Security max-age (31536000 = 1 year, host-only)
         contentSecurityPolicy: "frame-ancestors 'self';"
         # contentSecurityPolicy: "default-src 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'none'; upgrade-insecure-requests; block-all-mixed-content" # Content-Security-Policy (CSP)
+
+    # Opt-in strict 2-year HSTS with includeSubDomains + preload for public apex domains
+    # Use with traefik.http.routers.myRouter.middlewares: "security-headers-strict-hsts@file"
+    security-headers-strict-hsts:
+      headers:
+        customResponseHeaders:
+          Server: "" # prevent version disclosure
+          X-Powered-By: "" # prevent version disclosure
+        sslProxyHeaders:
+          X-Forwarded-Proto: "https"
+        hostsProxyHeaders:
+          - "X-Forwarded-Host"
+        customRequestHeaders:
+          X-Forwarded-Proto: "https"
+        customFrameOptionsValue: "SAMEORIGIN"
+        browserXssFilter: true
+        contentTypeNosniff: true
+        referrerPolicy: "strict-origin-when-cross-origin"
+        stsIncludeSubdomains: true
+        stsPreload: true
+        stsSeconds: 63072000                              # 2 years
+        contentSecurityPolicy: "frame-ancestors 'self';"
 
     # Enables the GZIP compression (https://docs.traefik.io/middlewares/compress/)
     #   if the response body is larger than 1400 bytes

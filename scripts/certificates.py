@@ -5,42 +5,54 @@ import re
 import shutil
 import subprocess
 import glob
+import tempfile
 
 # Constants
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ENV_FILE = os.path.join(BASE_DIR, '.env')
+ENV_FILE = os.path.join(BASE_DIR, ".env")
 
-ETC_DIR = os.path.join(BASE_DIR, 'etc')
-LE_CONFIG_FILE = os.path.join(ETC_DIR, 'traefik', 'enabled', 'letsencrypt.yml')
-MKCERT_CONFIG_FILE = os.path.join(ETC_DIR, 'traefik', 'enabled', 'mkcert.yml')
+ETC_DIR = os.path.join(BASE_DIR, "etc")
+LE_CONFIG_FILE = os.path.join(ETC_DIR, "traefik", "enabled", "letsencrypt.yml")
+MKCERT_CONFIG_FILE = os.path.join(ETC_DIR, "traefik", "enabled", "mkcert.yml")
 
-MKCERT_DIR = os.path.join(ETC_DIR, 'mkcert')
-CAROOT_DIR = os.path.join(MKCERT_DIR, 'rootCA')
+MKCERT_DIR = os.path.join(ETC_DIR, "mkcert")
+CA_BASE_DIR = os.path.join(ETC_DIR, "ca")
+CAROOT_DIR = os.path.join(CA_BASE_DIR, "mkcert")
+PUBLIC_CA_DIR = os.path.join(CA_BASE_DIR, "public")
+LEGACY_CAROOT_DIR = os.path.join(MKCERT_DIR, "rootCA")
+DEFAULT_MIN_VALID_DAYS = 30
 
 # RFC 1035 / RFC 1123 compliant domain name validation regex
 DOMAIN_REGEX = re.compile(
-    r'^([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])'
-    r'(\.([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9]))*$'
+    r"^([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])"
+    r"(\.([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9]))*$"
 )
+
 
 # ----------------------------------------------------------------------
 # Helper Functions
 # ----------------------------------------------------------------------
 def validate_domain(domain):
-    if not DOMAIN_REGEX.match(domain) or len(domain) > 253:
+    if (
+        not isinstance(domain, str)
+        or not DOMAIN_REGEX.fullmatch(domain)
+        or len(domain) > 253
+        or any(len(label) > 63 for label in domain.split("."))
+    ):
         print(f"Error: Invalid domain name '{domain}'")
         sys.exit(1)
+
 
 def normalize_domains(domains):
     normalized = []
     for d in domains:
         clean = d.strip()
-        if clean.startswith('*.'):
+        if clean.startswith("*."):
             clean = clean[2:]
-        elif clean.startswith('*'):
+        elif clean.startswith("*"):
             clean = clean[1:]
         normalized.append(clean)
-    
+
     # Deduplicate while preserving order
     seen = set()
     deduped = []
@@ -50,64 +62,72 @@ def normalize_domains(domains):
             deduped.append(n)
     return deduped
 
+
 # ----------------------------------------------------------------------
 # Let's Encrypt Certificates Logic
 # ----------------------------------------------------------------------
 def read_env_le_domains():
     if not os.path.exists(ENV_FILE):
         return []
-    with open(ENV_FILE, 'r') as f:
+    with open(ENV_FILE, "r") as f:
         for line in f:
             line = line.strip()
-            if line.startswith('LETSENCRYPT_DOMAINS='):
-                val = line.split('=', 1)[1].strip()
-                if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
+            if line.startswith("LETSENCRYPT_DOMAINS="):
+                val = line.split("=", 1)[1].strip()
+                if (val.startswith('"') and val.endswith('"')) or (
+                    val.startswith("'") and val.endswith("'")
+                ):
                     val = val[1:-1]
                 if not val:
                     return []
-                return [d.strip() for d in val.split(',') if d.strip()]
+                return [d.strip() for d in val.split(",") if d.strip()]
     return []
+
 
 def write_env_le_domains(domains):
     lines = []
     found = False
     val = ",".join(domains)
     if os.path.exists(ENV_FILE):
-        with open(ENV_FILE, 'r') as f:
+        with open(ENV_FILE, "r") as f:
             lines = f.readlines()
-    
+
     new_line = f'LETSENCRYPT_DOMAINS="{val}"\n'
-    
+
     for i, line in enumerate(lines):
-        if line.strip().startswith('LETSENCRYPT_DOMAINS='):
+        if line.strip().startswith("LETSENCRYPT_DOMAINS="):
             lines[i] = new_line
             found = True
             break
-            
+
     if not found:
-        if lines and not lines[-1].endswith('\n'):
-            lines[-1] = lines[-1] + '\n'
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] = lines[-1] + "\n"
         lines.append(new_line)
-        
-    with open(ENV_FILE, 'w') as f:
+
+    with open(ENV_FILE, "w") as f:
         f.writelines(lines)
+
 
 def ensure_acme_storage():
     """Ensures acme.json exists with 0600 permissions."""
-    le_dir = os.path.join(ETC_DIR, 'letsencrypt')
-    acme_file = os.path.join(le_dir, 'acme.json')
+    le_dir = os.path.join(ETC_DIR, "letsencrypt")
+    acme_file = os.path.join(le_dir, "acme.json")
     os.makedirs(le_dir, exist_ok=True)
     if not os.path.exists(acme_file):
-        with open(acme_file, 'w') as f:
-            f.write('')
+        with open(acme_file, "w") as f:
+            f.write("")
         os.chmod(acme_file, 0o600)
-        print(f"Created Let's Encrypt storage file at {acme_file} with 0600 permissions.")
+        print(
+            f"Created Let's Encrypt storage file at {acme_file} with 0600 permissions."
+        )
+
 
 def generate_le_yaml(domains):
     ensure_acme_storage()
     if not domains:
         content = "# No Let's Encrypt domains configured.\n"
-        with open(LE_CONFIG_FILE, 'w') as f:
+        with open(LE_CONFIG_FILE, "w") as f:
             f.write(content)
         print(f"Cleared Let's Encrypt configuration at {LE_CONFIG_FILE}")
         return
@@ -115,28 +135,35 @@ def generate_le_yaml(domains):
     yaml_lines = [
         "# This file is auto-generated by certificates.py. Do not edit manually.",
         "http:",
-        "  routers:"
+        "  routers:",
     ]
 
     for domain in domains:
-        safe_name = domain.replace('.', '-').replace('_', '-')
-        yaml_lines.extend([
-            f"    letsencrypt-{safe_name}:",
-            f"      entryPoints:",
-            f"        - websecure",
-            f"      rule: Host(`letsencrypt-trigger.{domain}`)",
-            f"      service: api@internal",
-            f"      tls:",
-            f"        certResolver: letsencrypt",
-            f"        domains:",
-            f"          - main: {domain}",
-            f"            sans:",
-            f"              - \"*.{domain}\""
-        ])
+        safe_name = domain.replace(".", "-").replace("_", "-")
+        yaml_lines.extend(
+            [
+                f"    letsencrypt-{safe_name}:",
+                f"      entryPoints:",
+                f"        - websecure",
+                f"      rule: Host(`letsencrypt-trigger.{domain}`)",
+                f"      middlewares:",
+                f"        - rfc1918@file",
+                f"      service: noop@internal",
+                f"      tls:",
+                f"        certResolver: letsencrypt",
+                f"        domains:",
+                f"          - main: {domain}",
+                f"            sans:",
+                f'              - "*.{domain}"',
+            ]
+        )
 
-    with open(LE_CONFIG_FILE, 'w') as f:
+    with open(LE_CONFIG_FILE, "w") as f:
         f.write("\n".join(yaml_lines) + "\n")
-    print(f"Generated Let's Encrypt configuration at {LE_CONFIG_FILE} for domains: {', '.join(domains)}")
+    print(
+        f"Generated Let's Encrypt configuration at {LE_CONFIG_FILE} for domains: {', '.join(domains)}"
+    )
+
 
 # ----------------------------------------------------------------------
 # Local Mkcert Certificates Logic
@@ -146,134 +173,309 @@ def scan_local_certs():
     certs = []
     if not os.path.exists(MKCERT_DIR):
         return certs
-        
-    pem_files = glob.glob(os.path.join(MKCERT_DIR, '*.pem'))
+
+    pem_files = glob.glob(os.path.join(MKCERT_DIR, "*.pem"))
     for pem_path in pem_files:
         filename = os.path.basename(pem_path)
-        if filename in ('rootCA.pem', 'rootCA-key.pem'):
+        if filename in ("rootCA.pem", "rootCA-key.pem"):
             continue
-            
-        base_name = filename[:-4] # strip '.pem'
+
+        base_name = filename[:-4]  # strip '.pem'
         key_filename = f"{base_name}-key.pem"
         key_path = os.path.join(MKCERT_DIR, key_filename)
-        
+
         if os.path.exists(key_path):
-            certs.append({
-                'certFile': f"/etc/mkcert/{filename}",
-                'keyFile': f"/etc/mkcert/{key_filename}",
-                'name': base_name
-            })
-            
+            certs.append(
+                {
+                    "certFile": f"/etc/mkcert/{filename}",
+                    "keyFile": f"/etc/mkcert/{key_filename}",
+                    "name": base_name,
+                }
+            )
+
     # Sort certificates for stable generation order
-    certs.sort(key=lambda x: x['name'])
+    certs.sort(key=lambda x: x["name"])
     return certs
+
 
 def generate_default_self_signed():
     """Generates a generic, anonymous self-signed certificate using OpenSSL to prevent SNI/traefik/mkcert leaks."""
     os.makedirs(MKCERT_DIR, exist_ok=True)
-    cert_file = os.path.join(MKCERT_DIR, 'default.pem')
-    key_file = os.path.join(MKCERT_DIR, 'default-key.pem')
-    
+    cert_file = os.path.join(MKCERT_DIR, "default.pem")
+    key_file = os.path.join(MKCERT_DIR, "default-key.pem")
+
     if not os.path.exists(cert_file) or not os.path.exists(key_file):
         print("Generating generic fallback self-signed certificate...")
         try:
-            subprocess.run([
-                'openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-                '-keyout', key_file,
-                '-out', cert_file,
-                '-days', '3650',
-                '-subj', '/CN=localhost',
-                '-sha256',
-                '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1'
-            ], check=True)
+            subprocess.run(
+                [
+                    "openssl",
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "rsa:2048",
+                    "-nodes",
+                    "-keyout",
+                    key_file,
+                    "-out",
+                    cert_file,
+                    "-days",
+                    "3650",
+                    "-subj",
+                    "/CN=localhost",
+                    "-sha256",
+                    "-addext",
+                    "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1",
+                ],
+                check=True,
+            )
             print("Generic fallback self-signed certificate generated.")
         except subprocess.CalledProcessError as e:
             print(f"Warning: Failed to generate generic self-signed certificate: {e}")
 
+
+def migrate_legacy_caroot():
+    """Move legacy etc/mkcert/rootCA into etc/ca/mkcert and enforce strict permissions."""
+    legacy_cert = os.path.join(LEGACY_CAROOT_DIR, "rootCA.pem")
+    legacy_key = os.path.join(LEGACY_CAROOT_DIR, "rootCA-key.pem")
+    target_cert = os.path.join(CAROOT_DIR, "rootCA.pem")
+    target_key = os.path.join(CAROOT_DIR, "rootCA-key.pem")
+
+    if os.path.isdir(LEGACY_CAROOT_DIR) and (
+        os.path.exists(legacy_cert) or os.path.exists(legacy_key)
+    ):
+        if not os.path.exists(target_key) and not os.path.exists(target_cert):
+            os.makedirs(CAROOT_DIR, mode=0o700, exist_ok=True)
+            if os.path.exists(legacy_key):
+                shutil.move(legacy_key, target_key)
+            if os.path.exists(legacy_cert):
+                shutil.move(legacy_cert, target_cert)
+            try:
+                os.rmdir(LEGACY_CAROOT_DIR)
+            except OSError:
+                print(
+                    f"Warning: {LEGACY_CAROOT_DIR} still contains extra files; inspect and remove it manually."
+                )
+            print(f"Migrated mkcert Root CA to {CAROOT_DIR}")
+
+    if os.path.isdir(CAROOT_DIR):
+        os.chmod(CAROOT_DIR, 0o700)
+        if os.path.isfile(target_key):
+            os.chmod(target_key, 0o600)
+        if os.path.isfile(target_cert):
+            os.chmod(target_cert, 0o644)
+
+
+def sync_public_ca():
+    """Export only the public rootCA.pem into etc/ca/public/ (never private keys)."""
+    os.makedirs(PUBLIC_CA_DIR, mode=0o755, exist_ok=True)
+    # Guard against accidental private key placement in the public CA mount.
+    stray_key = os.path.join(PUBLIC_CA_DIR, "rootCA-key.pem")
+    if os.path.lexists(stray_key):
+        os.remove(stray_key)
+
+    src_cert = os.path.join(CAROOT_DIR, "rootCA.pem")
+    dst_cert = os.path.join(PUBLIC_CA_DIR, "rootCA.pem")
+    if not os.path.isfile(src_cert):
+        if os.path.lexists(dst_cert):
+            os.remove(dst_cert)
+        return False
+
+    with open(src_cert, "rb") as f:
+        src_bytes = f.read()
+
+    if os.path.isfile(dst_cert):
+        with open(dst_cert, "rb") as f:
+            if f.read() == src_bytes:
+                os.chmod(dst_cert, 0o644)
+                return True
+
+    fd, tmp_path = tempfile.mkstemp(prefix=".rootCA-", dir=PUBLIC_CA_DIR)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(src_bytes)
+        os.chmod(tmp_path, 0o644)
+        os.replace(tmp_path, dst_cert)
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+    return True
+
+
 def generate_mkcert_yaml():
+    # Keep CAROOT isolated outside etc/mkcert and export public rootCA.pem only.
+    migrate_legacy_caroot()
+    has_public_ca = sync_public_ca()
+
     # Ensure generic fallback certificate always exists
     generate_default_self_signed()
 
     certs = scan_local_certs()
+    yaml_lines = [
+        "# This file is auto-generated by certificates.py. Do not edit manually.",
+    ]
+
+    if has_public_ca:
+        yaml_lines.extend(
+            [
+                "http:",
+                "  serversTransports:",
+                "    mkcert-ca:",
+                "      rootCAs:",
+                "        - /etc/ca/rootCA.pem",
+            ]
+        )
+
     if not certs:
-        content = "# No local certificates found.\ntls:\n  certificates: []\n"
-        with open(MKCERT_CONFIG_FILE, 'w') as f:
-            f.write(content)
+        yaml_lines.extend(["tls:", "  certificates: []"])
+        with open(MKCERT_CONFIG_FILE, "w") as f:
+            f.write("\n".join(yaml_lines) + "\n")
         print(f"Cleared local certificates configuration at {MKCERT_CONFIG_FILE}")
         return
 
     # Determine default certificate: prioritize the generic 'default' cert to prevent leaking domains
     default_cert = None
     for c in certs:
-        if c['name'] == 'default':
+        if c["name"] == "default":
             default_cert = c
             break
 
-    yaml_lines = [
-        "# This file is auto-generated by certificates.py. Do not edit manually.",
-        "tls:",
-        "  certificates:"
-    ]
+    yaml_lines.extend(
+        [
+            "tls:",
+            "  certificates:",
+        ]
+    )
 
     for c in certs:
-        yaml_lines.extend([
-            f"    - certFile: {c['certFile']}",
-            f"      keyFile: {c['keyFile']}"
-        ])
+        yaml_lines.extend(
+            [f"    - certFile: {c['certFile']}", f"      keyFile: {c['keyFile']}"]
+        )
 
     if default_cert:
-        yaml_lines.extend([
-            "  stores:",
-            "    default:",
-            "      defaultCertificate:",
-            f"        certFile: {default_cert['certFile']}",
-            f"        keyFile: {default_cert['keyFile']}"
-        ])
+        yaml_lines.extend(
+            [
+                "  stores:",
+                "    default:",
+                "      defaultCertificate:",
+                f"        certFile: {default_cert['certFile']}",
+                f"        keyFile: {default_cert['keyFile']}",
+            ]
+        )
 
-    with open(MKCERT_CONFIG_FILE, 'w') as f:
+    with open(MKCERT_CONFIG_FILE, "w") as f:
         f.write("\n".join(yaml_lines) + "\n")
-    print(f"Generated local certificates configuration at {MKCERT_CONFIG_FILE} with {len(certs)} certs.")
+    print(
+        f"Generated local certificates configuration at {MKCERT_CONFIG_FILE} with {len(certs)} certs."
+    )
+
 
 def ensure_mkcert_installed():
     """Runs mkcert -install if Root CA does not exist."""
-    if not shutil.which('mkcert'):
+    if not shutil.which("mkcert"):
         print("Error: 'mkcert' command not found in PATH. Please install it first.")
         sys.exit(1)
-        
-    root_ca_file = os.path.join(CAROOT_DIR, 'rootCA.pem')
+
+    migrate_legacy_caroot()
+    root_ca_file = os.path.join(CAROOT_DIR, "rootCA.pem")
     if not os.path.exists(root_ca_file):
         print("Root CA not found. Installing mkcert CA...")
-        # Create directory structure if needed
-        os.makedirs(CAROOT_DIR, exist_ok=True)
-        # Run mkcert -install with custom CAROOT env
-        env = {**os.environ, 'CAROOT': CAROOT_DIR}
+        os.makedirs(CAROOT_DIR, mode=0o700, exist_ok=True)
+        os.chmod(CAROOT_DIR, 0o700)
+        # Run mkcert -install with isolated CAROOT env
+        env = {**os.environ, "CAROOT": CAROOT_DIR}
         try:
-            subprocess.run(['mkcert', '-install'], env=env, check=True)
+            subprocess.run(["mkcert", "-install"], env=env, check=True)
         except subprocess.CalledProcessError as e:
             print(f"Error: Failed to install mkcert CA: {e}")
             sys.exit(1)
 
+    migrate_legacy_caroot()
+    sync_public_ca()
+
+
 def add_mkcert(domains):
     ensure_mkcert_installed()
-    env = {**os.environ, 'CAROOT': CAROOT_DIR}
-    
+    env = {**os.environ, "CAROOT": CAROOT_DIR}
+
     for domain in domains:
         validate_domain(domain)
         print(f"Generating certificates for {domain} and *.{domain}...")
         try:
             # Generate the certificate inside the MKCERT_DIR folder
             subprocess.run(
-                ['mkcert', domain, f"*.{domain}"],
-                cwd=MKCERT_DIR,
-                env=env,
-                check=True
+                ["mkcert", domain, f"*.{domain}"], cwd=MKCERT_DIR, env=env, check=True
             )
         except subprocess.CalledProcessError as e:
             print(f"Error: Failed to generate certificate for {domain}: {e}")
             sys.exit(1)
-            
+
     # Regenerate config index
     generate_mkcert_yaml()
+
+
+def cert_valid(cert_path, min_seconds=DEFAULT_MIN_VALID_DAYS * 86400):
+    """True when cert_path is a valid X.509 certificate not expiring within min_seconds."""
+    if not os.path.isfile(cert_path):
+        return False
+    try:
+        result = subprocess.run(
+            [
+                "openssl",
+                "x509",
+                "-noout",
+                "-checkend",
+                str(max(0, int(min_seconds))),
+                "-in",
+                cert_path,
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        return False
+    return result.returncode == 0
+
+
+def has_cert_for(apex, min_seconds=DEFAULT_MIN_VALID_DAYS * 86400):
+    """True when a valid, non-expiring apex-and-wildcard cert and its key are present."""
+    for cert in glob.glob(os.path.join(MKCERT_DIR, f"{apex}+[0-9]*.pem")):
+        if (
+            os.path.isfile(cert)
+            and os.path.isfile(cert[:-4] + "-key.pem")
+            and cert_valid(cert, min_seconds=min_seconds)
+        ):
+            return True
+    return False
+
+
+def ensure_mkcert(domains, force=False, min_days=DEFAULT_MIN_VALID_DAYS):
+    """Issue mkcert certs for any domain that is missing or expiring soon."""
+    migrate_legacy_caroot()
+    sync_public_ca()
+
+    validated = []
+    for domain in domains:
+        validate_domain(domain)
+        lowered = domain.lower()
+        if lowered not in validated:
+            validated.append(lowered)
+
+    min_seconds = max(0, int(min_days)) * 86400
+    pending = (
+        validated
+        if force
+        else [d for d in validated if not has_cert_for(d, min_seconds=min_seconds)]
+    )
+    for domain in validated:
+        if domain not in pending:
+            print(f"Certificate for {domain} is valid. Skipping.")
+
+    if pending:
+        add_mkcert(pending)
+    else:
+        generate_mkcert_yaml()
+
 
 def remove_mkcert(domains):
     for domain in domains:
@@ -281,10 +483,12 @@ def remove_mkcert(domains):
         # mkcert names files by SAN count: domain.pem, domain+1.pem, domain+2.pem,
         # ... (with matching -key.pem). Glob every SAN-count variant so multi-SAN
         # certs do not leak files on removal.
-        matches = glob.glob(os.path.join(MKCERT_DIR, f"{domain}.pem")) \
-            + glob.glob(os.path.join(MKCERT_DIR, f"{domain}-key.pem")) \
-            + glob.glob(os.path.join(MKCERT_DIR, f"{domain}+[0-9]*.pem")) \
+        matches = (
+            glob.glob(os.path.join(MKCERT_DIR, f"{domain}.pem"))
+            + glob.glob(os.path.join(MKCERT_DIR, f"{domain}-key.pem"))
+            + glob.glob(os.path.join(MKCERT_DIR, f"{domain}+[0-9]*.pem"))
             + glob.glob(os.path.join(MKCERT_DIR, f"{domain}+[0-9]*-key.pem"))
+        )
 
         removed = False
         for p in sorted(set(matches)):
@@ -298,20 +502,24 @@ def remove_mkcert(domains):
     # Regenerate config index
     generate_mkcert_yaml()
 
+
 def list_mkcerts():
     certs = scan_local_certs()
     if not certs:
         print("No local mkcert certificates found.")
         return
-        
+
     print(f"{'Domain / Naming':<30} {'Cert File':<40} {'Key File':<40}")
     print("-" * 115)
     for c in certs:
         # Extract clean domain name by stripping +1 or other indicators
-        name = c['name']
-        if name.endswith('+1'):
+        name = c["name"]
+        if name.endswith("+1"):
             name = name[:-2]
-        print(f"{name:<30} {os.path.basename(c['certFile']):<40} {os.path.basename(c['keyFile']):<40}")
+        print(
+            f"{name:<30} {os.path.basename(c['certFile']):<40} {os.path.basename(c['keyFile']):<40}"
+        )
+
 
 # ----------------------------------------------------------------------
 # Main Execution
@@ -325,6 +533,8 @@ Resources and actions:
   le gen                    Regenerate the Let's Encrypt dynamic config
 
   mkcert add <domains...>   Issue local mkcert certificates (domain + *.domain)
+  mkcert ensure [--force] [--min-days N] <domains...>
+                            Issue missing or expiring local mkcert certificates
   mkcert remove <domains...> Delete local mkcert certificates
   mkcert list               List local mkcert certificates
   mkcert gen                Regenerate the local certificates dynamic config
@@ -387,6 +597,37 @@ def mkcert_add(args):
     add_mkcert(require_domains(args))
 
 
+def mkcert_ensure(args):
+    force = False
+    min_days = DEFAULT_MIN_VALID_DAYS
+    domains = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--force":
+            force = True
+            i += 1
+        elif arg == "--min-days":
+            if i + 1 >= len(args):
+                print("Error: --min-days requires an integer value.")
+                sys.exit(1)
+            try:
+                min_days = int(args[i + 1])
+                if min_days < 0:
+                    raise ValueError()
+            except ValueError:
+                print(f"Error: Invalid --min-days value '{args[i + 1]}'.")
+                sys.exit(1)
+            i += 2
+        elif arg.startswith("-"):
+            print(f"Error: Unknown option '{arg}'.")
+            sys.exit(1)
+        else:
+            domains.append(arg)
+            i += 1
+    ensure_mkcert(require_domains(domains), force=force, min_days=min_days)
+
+
 def mkcert_remove(args):
     remove_mkcert(require_domains(args))
 
@@ -401,24 +642,25 @@ def mkcert_gen(_args):
 
 # resource -> action -> handler
 COMMANDS = {
-    'le': {
-        'add': le_add,
-        'remove': le_remove,
-        'list': le_list,
-        'gen': le_gen,
+    "le": {
+        "add": le_add,
+        "remove": le_remove,
+        "list": le_list,
+        "gen": le_gen,
     },
-    'mkcert': {
-        'add': mkcert_add,
-        'remove': mkcert_remove,
-        'list': mkcert_list,
-        'gen': mkcert_gen,
+    "mkcert": {
+        "add": mkcert_add,
+        "ensure": mkcert_ensure,
+        "remove": mkcert_remove,
+        "list": mkcert_list,
+        "gen": mkcert_gen,
     },
 }
 
 
 def main():
     args = sys.argv[1:]
-    if not args or args[0] in ('-h', '--help', 'help'):
+    if not args or args[0] in ("-h", "--help", "help"):
         print(USAGE)
         sys.exit(0 if args else 1)
 
@@ -437,5 +679,5 @@ def main():
     COMMANDS[resource][args[1]](args[2:])
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

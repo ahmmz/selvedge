@@ -34,6 +34,8 @@ etc/config/crowdsec/acquis.d/*
 !etc/config/crowdsec/acquis.d/.gitkeep
 
 ### Certificates & Keys ###
+etc/ca/mkcert/*
+etc/ca/public/*
 etc/mkcert/*
 etc/certificates/*
 etc/letsencrypt/*

@@ -5,7 +5,7 @@
 #########################################################
 
 export TRUST_STORES="system"
-export CAROOT := $(ETC_DIR)/mkcert/rootCA
+export CAROOT := $(ETC_DIR)/ca/mkcert
 export MKCERT_PATH := $(ETC_DIR)/mkcert
 
 .PHONY: cert-add cert
