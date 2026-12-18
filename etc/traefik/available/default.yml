@@ -25,7 +25,25 @@ http:
           # - geoblock
           # - error-pages
           # - gzip
-          - security-headers
+          - default-headers
+
+    # Safe transport and proxy headers applied by default on websecure without
+    # overwriting app-managed CSP, Referrer-Policy, X-Frame-Options, or X-XSS-Protection.
+    # For apps that do not emit their own security headers, opt in to security-headers@file.
+    default-headers:
+      headers:
+        customResponseHeaders: # field names are case-insensitive
+          Server: "" # prevent version disclosure
+          X-Powered-By: "" # prevent version disclosure
+        sslProxyHeaders:
+          X-Forwarded-Proto: "https"
+        hostsProxyHeaders:
+          - "X-Forwarded-Host"
+        customRequestHeaders:
+          X-Forwarded-Proto: "https"
+        contentTypeNosniff: true                          # X-Content-Type-Options=nosniff
+        stsSeconds: 31536000                              # Strict-Transport-Security max-age (31536000 = 1 year, host-only)
+
     # Add automatically some security headers (single-host HSTS, safe for internal/staging domains)
     # Use with traefik.http.routers.myRouter.middlewares: "security-headers@file"
     security-headers:
